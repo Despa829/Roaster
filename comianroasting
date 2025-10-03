@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Roast Quiz — YouTube overlay with sound</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    :root { --accent: #ff6b6b; --card-bg: rgba(255,255,255,0.04); }
+    html,body { height:100%; margin:0; }
+    body {
+      font-family: Arial, Helvetica, sans-serif;
+      background: linear-gradient(180deg,#041226 0%,#071426 60%,#02121a 100%);
+      color:#fff;
+      overflow:hidden;
+      -webkit-font-smoothing:antialiased;
+      -moz-osx-font-smoothing:grayscale;
+    }
+
+    /* starfield canvas */
+    #bg { position:fixed; inset:0; z-index:0; }
+
+    .container {
+      position:relative;
+      z-index:2;
+      padding:28px 18px;
+      max-width:900px;
+      margin:0 auto;
+      text-align:center;
+    }
+
+    h1 { margin:6px 0 12px 0; text-shadow: 0 4px 18px rgba(0,0,0,0.6); }
+
+    .screen { display:none; }
+    .active { display:block; animation: fadeIn .24s ease; }
+    @keyframes fadeIn { from{opacity:0; transform:translateY(6px)} to{opacity:1; transform:none} }
+
+    .question-card {
+      display:inline-block;
+      background: var(--card-bg);
+      padding:18px;
+      border-radius:12px;
+      box-shadow:0 8px 28px rgba(0,0,0,0.45);
+      min-width:260px;
+    }
+
+    .choices { display:flex; flex-direction:column; gap:12px; margin-top:14px; align-items:center; }
+
+    button {
+      cursor:pointer;
+      border:none;
+      border-radius:10px;
+      padding:12px 18px;
+      font-size:15px;
+      color:#fff;
+      background: linear-gradient(180deg,var(--accent),#d93b3b);
+      box-shadow: 0 6px 18px rgba(0,0,0,0.35);
+      transition: transform .08s ease, filter .08s;
+      min-width:180px;
+    }
+    button.small { min-width:120px; padding:10px 14px; border-radius:8px; }
+    button:hover { transform:translateY(-3px); filter:brightness(1.03) }
+    button:disabled { opacity:0.6; cursor:default; transform:none; }
+
+    .controls { margin-top:12px; display:flex; gap:8px; justify-content:center; align-items:center; flex-wrap:wrap; }
+
+    .message { margin-top:12px; color:#ffdede; min-height:22px; }
+
+    footer { margin-top:20px; color:#ffdede; opacity:0.9; font-size:13px; }
+
+    /* YouTube overlay (video + big centered text) */
+    #yt-overlay {
+      position:fixed;
+      inset:0;
+      display:none;
+      z-index:1000;
+      align-items:center;
+      justify-content:center;
+      background: rgba(0,0,0,0.75);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      padding:20px;
+    }
+    #yt-overlay.show { display:flex; }
+
+    #yt-card {
+      position:relative;
+      width: min(900px, 96%);
+      max-width:1100px;
+      aspect-ratio: 16 / 9;
+      background:#000;
+      border-radius:12px;
+      overflow:hidden;
+      box-shadow:0 20px 60px rgba(0,0,0,0.7);
+    }
+
+    /* big bold centered white line */
+    #overlay-text {
+      position:absolute;
+      left:0; right:0;
+      top:50%;
+      transform:translateY(-50%);
+      text-align:center;
+      pointer-events:none;
+      font-weight:800;
+      font-size: clamp(20px, 4.6vw, 44px);
+      color:#ffffff;
+      text-shadow: 0 6px 18px rgba(0,0,0,0.7);
+      letter-spacing:0.8px;
+      z-index: 20;
+    }
+
+    /* simple close button */
+    .overlay-close {
+      position:absolute;
+      right:10px;
+      top:10px;
+      z-index:25;
+      background: rgba(255,255,255,0.06);
+      color:#fff;
+      border-radius:8px;
+      padding:6px 10px;
+      font-weight:600;
+      cursor:pointer;
+      backdrop-filter: blur(4px);
+    }
+
+    /* small helper when sound blocked */
+    #sound-blocked-hint {
+      position:absolute;
+      left:12px;
+      bottom:12px;
+      z-index:25;
+      color:#ffdede;
+      background: rgba(0,0,0,0.4);
+      padding:8px 10px;
+      border-radius:8px;
+      font-size:13px;
+    }
+
+    #sound-banner {
+      margin-bottom:12px;
+      color:#ffdede;
+      font-size:14px;
+      opacity:0.95;
+    }
+
+    @media (max-width:520px) {
+      .question-card { padding:14px; }
+      #yt-card { width:98%; }
+      #overlay-text { font-size: clamp(16px,6.5vw,30px); }
+    }
+  </style>
+</head>
+<body>
+  <!-- animated starfield background -->
+  <canvas id="bg"></canvas>
+
+  <div class="container">
+    <h1>🔥 Roast Quiz (YouTube overlay + sound)</h1>
+
+    <!-- SOUND BANNER (new) -->
+    <div id="sound-banner" aria-live="polite">
+      Tip: click any button once to allow sound; you can also press "Enable Sounds". Your choice will be remembered.
+    </div>
+
+    <!-- Sound controls -->
+    <div class="question-card" style="margin-bottom:14px;">
+      <div style="display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;">
+        <button id="enable-sounds" class="small">Enable Sounds</button>
+        <button id="mute-all" class="small" disabled>Mute</button>
+      </div>
+      <p class="message" id="sound-msg">Click "Enable Sounds" to allow audible YouTube playback (required).</p>
+    </div>
+
+    <!-- Opening -->
+    <div id="opening" class="screen active">
+      <div class="question-card">
+        <h2>First: Are you a boy or a girl?</h2>
+        <div class="choices">
+          <button id="btn-boy" class="small">Boy</button>
+          <button id="btn-girl" class="small">Girl</button>
+        </div>
+        <p class="message" id="opening-msg"></p>
+      </div>
+    </div>
+
+    <!-- Boy flow -->
+    <div id="boy-screen" class="screen">
+      <div class="question-card">
+        <h2 id="boy-q-title">Question</h2>
+        <p id="boy-q-text"></p>
+        <div id="boy-choices" class="choices"></div>
+        <div class="controls">
+          <button id="boy-next" class="small" disabled>Next</button>
+        </div>
+        <p class="message" id="boy-msg"></p>
+      </div>
+    </div>
+
+    <!-- Girl flow (no camera — plays the video overlay when user clicks Take Picture) -->
+    <div id="girl-screen" class="screen">
+      <div class="question-card">
+        <h2>Say cheese! 📸 (No camera)</h2>
+        <p>Click "Take picture" — we'll show a fun clip instead.</p>
+        <div class="controls">
+          <button id="take-pic" class="small">Take Picture</button>
+        </div>
+        <img id="snapshot" style="max-width:360px;border-radius:12px;margin-top:12px;display:none;" alt="snapshot"/>
+        <div id="monkey-area" style="margin-top:12px;"></div>
+        <p class="message" id="girl-msg"></p>
+      </div>
+    </div>
+
+    <footer>Made with a wink 😉 — playful roasts only.</footer>
+  </div>
+
+  <!-- YouTube overlay: we'll insert a player here via the IFrame API -->
+  <div id="yt-overlay" role="dialog" aria-hidden="true">
+    <div id="yt-card">
+      <button class="overlay-close" id="overlay-close">Close</button>
+      <!-- text centered over the video -->
+      <div id="overlay-text"><strong>Shakal Dekhi hai apni</strong></div>
+      <!-- hint appears if sound playback is blocked -->
+      <div id="sound-blocked-hint" style="display:none;">Sound blocked — click "Enable Sounds" above, then retry. (Browsers may still require a gesture in this session.)</div>
+      <!-- player container (YouTube API will replace this DIV with the iframe) -->
+      <div id="yt-player" style="width:100%; height:100%;"></div>
+    </div>
+  </div>
+
+  <!-- minimal JS (YouTube IFrame API + app logic) -->
+  <script>
+    /*******************************
+     * Starfield background (unchanged)
+     *******************************/
+    const canvas = document.getElementById('bg');
+    const ctx = canvas.getContext('2d');
+    function resize() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+    resize();
+    window.addEventListener('resize', resize);
+
+    const stars = [];
+    const COUNT = Math.max(80, Math.round((window.innerWidth * window.innerHeight) / 7000));
+    for (let i=0;i<COUNT;i++){
+      stars.push({
+        x: Math.random()*canvas.width,
+        y: Math.random()*canvas.height,
+        r: Math.random()*1.6+0.2,
+        s: Math.random()*0.6+0.08,
+        t: Math.random()*Math.PI*2
+      });
+    }
+    const shooting = [];
+    function drawBg() {
+      const g = ctx.createLinearGradient(0,0,0,canvas.height);
+      g.addColorStop(0, '#041226');
+      g.addColorStop(0.6, '#071426');
+      g.addColorStop(1, '#02121a');
+      ctx.fillStyle = g;
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+
+      const tnow = performance.now()/1000;
+      for (const s of stars){
+        const tw = 0.6 + Math.sin(tnow*2 + s.t)*0.45;
+        ctx.beginPath();
+        ctx.fillStyle = `rgba(255,255,255,${0.7*tw})`;
+        ctx.arc(s.x, s.y, s.r * tw, 0, Math.PI*2);
+        ctx.fill();
+        s.y += s.s;
+        if (s.y > canvas.height+10){ s.y = -10; s.x = Math.random()*canvas.width; }
+      }
+      if (Math.random() < 0.006) createShooting();
+      updateShooting();
+      requestAnimationFrame(drawBg);
+    }
+    function createShooting(){
+      shooting.push({
+        x: Math.random()*canvas.width*0.8 + canvas.width*0.1,
+        y: Math.random()*canvas.height*0.4 + 10,
+        len: Math.random()*120+80,
+        speed: Math.random()*8+6,
+        life:0,
+        angle: Math.PI*0.85 + (Math.random()-0.5)*0.24
+      });
+    }
+    function updateShooting(){
+      for (let i = shooting.length-1; i>=0; i--){
+        const s = shooting[i];
+        const vx = Math.cos(s.angle)*s.speed;
+        const vy = Math.sin(s.angle)*s.speed;
+        s.x += vx; s.y += vy; s.life++;
+        const grad = ctx.createLinearGradient(s.x, s.y, s.x - vx*s.len, s.y - vy*s.len);
+        grad.addColorStop(0, 'rgba(255,255,255,0.95)');
+        grad.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(s.x, s.y);
+        ctx.lineTo(s.x - vx*s.len, s.y - vy*s.len);
+        ctx.stroke();
+        if (s.life > 40) shooting.splice(i,1);
+      }
+    }
+    drawBg();
+
+    /*******************************
+     * YouTube IFrame API setup
+     *******************************/
+    const YT_VIDEO_ID = '0FUuPgoWRYU';
+
+    let ytAPIReady = false;
+    let ytPlayer = null;
+    let ytPlayerReady = false;
+
+    function loadYouTubeAPI() {
+      return new Promise((resolve) => {
+        if (window.YT && window.YT.Player) { ytAPIReady = true; return resolve(); }
+        const tag = document.createElement('script');
+        tag.src = "https://www.youtube.com/iframe_api";
+        tag.onload = () => { /* api will call onYouTubeIframeAPIReady */ };
+        document.head.appendChild(tag);
+        window.onYouTubeIframeAPIReady = function() {
+          ytAPIReady = true;
+          resolve();
+        };
+      });
+    }
+
+    async function ensurePlayer() {
+      if (ytPlayerReady) return;
+      if (!ytAPIReady) await loadYouTubeAPI();
+      ytPlayer = new YT.Player('yt-player', {
+        height: '100%',
+        width: '100%',
+        videoId: YT_VIDEO_ID,
+        playerVars: {
+          autoplay: 0,
+          controls: 0,
+          modestbranding: 1,
+          rel: 0,
+          playsinline: 1,
+          iv_load_policy: 3,
+          fs: 0
+        },
+        events: {
+          onReady: function() {
+            ytPlayerReady = true;
+            // if persistent opt-in is set and not muted, ensure the player is unmuted so future play attempts can include sound
+            try {
+              const persisted = localStorage.getItem('roast_sounds_opt_in') === '1';
+              if (persisted && !persistedMuted) {
+                ytPlayer.unMute && ytPlayer.unMute();
+              }
+            } catch (e){}
+          },
+          onStateChange: function(e) {
+            if (e.data === YT.PlayerState.ENDED) hideYTOverlay();
+          }
+        }
+      });
+    }
+
+    /*******************************
+     * Overlay control
+     *******************************/
+    const ytOverlay = document.getElementById('yt-overlay');
+    const overlayClose = document.getElementById('overlay-close');
+    const overlayText = document.getElementById('overlay-text');
+    const soundHint = document.getElementById('sound-blocked-hint');
+
+    overlayClose.addEventListener('click', hideYTOverlay);
+
+    function showYTOverlay() {
+      ytOverlay.classList.add('show');
+      ytOverlay.setAttribute('aria-hidden','false');
+    }
+    function hideYTOverlay() {
+      ytOverlay.classList.remove('show');
+      ytOverlay.setAttribute('aria-hidden','true');
+      try {
+        if (ytPlayer && ytPlayerReady) {
+          ytPlayer.stopVideo();
+        }
+      } catch (e) { console.warn(e); }
+      soundHint.style.display = 'none';
+    }
+
+    /*******************************
+     * Sound gating + persistence
+     *******************************/
+    const enableBtn = document.getElementById('enable-sounds');
+    const muteBtn = document.getElementById('mute-all');
+    const soundMsg = document.getElementById('sound-msg');
+    const soundBanner = document.getElementById('sound-banner');
+
+    let soundsEnabled = false;   // logical flag for app behaviour
+    let muted = false;           // user toggled mute (UI)
+    let persistedMuted = false;  // persisted mute state (if you want to remember mute too)
+
+    // helper: reflect state to UI
+    function reflectSoundUI() {
+      if (soundsEnabled) {
+        enableBtn.disabled = true;
+        muteBtn.disabled = false;
+        soundMsg.textContent = 'Sounds enabled — YouTube overlay will attempt to play with audio now (when triggered).';
+        soundBanner.textContent = 'Sounds are enabled and remembered on this device — overlay will try to play audio automatically.';
+      } else {
+        enableBtn.disabled = false;
+        muteBtn.disabled = true;
+        soundMsg.textContent = 'Click "Enable Sounds" to allow audible YouTube playback (required).';
+        soundBanner.textContent = 'Tip: click any button once to allow sound; you can also press "Enable Sounds". Your choice will be remembered.';
+      }
+
+      muteBtn.textContent = muted ? 'Unmute' : 'Mute';
+    }
+
+    // load persisted opt-in on startup
+    (function initSoundFromStorage(){
+      try {
+        const persisted = localStorage.getItem('roast_sounds_opt_in') === '1';
+        const persistedMute = localStorage.getItem('roast_sounds_muted') === '1';
+        if (persisted) {
+          soundsEnabled = true;
+          // we still need to create player; creating it now gives us best chance to play later
+          ensurePlayer().catch(()=>{});
+        }
+        if (persistedMute) {
+          muted = true;
+          persistedMuted = true;
+        }
+      } catch (e) {
+        console.warn('localStorage unavailable:', e);
+      }
+      reflectSoundUI();
+    })();
+
+    // enable via explicit enable button
+    enableBtn.addEventListener('click', async () => {
+      soundsEnabled = true;
+      enableBtn.disabled = true;
+      muteBtn.disabled = false;
+      soundMsg.textContent = 'Sounds enabled — YouTube overlay will play with audio now (when triggered).';
+      soundBanner.textContent = 'Sounds are enabled and remembered on this device — overlay will try to play audio automatically.';
+      // remember preference
+      try { localStorage.setItem('roast_sounds_opt_in','1'); } catch(e){ console.warn(e); }
+      // create player now so we can call .play later
+      try { await ensurePlayer(); } catch(e){ console.warn(e); }
+    });
+
+    // mute toggle (remembered)
+    muteBtn.addEventListener('click', () => {
+      muted = !muted;
+      if (muted) { muteBtn.textContent = 'Unmute'; }
+      else { muteBtn.textContent = 'Mute'; }
+      try {
+        localStorage.setItem('roast_sounds_muted', muted ? '1' : '0');
+      } catch(e){}
+      try {
+        if (ytPlayer && ytPlayerReady) {
+          if (muted) ytPlayer.mute();
+          else ytPlayer.unMute();
+        }
+      } catch(e){}
+    });
+
+    // GLOBAL: treat "any button click" as the gesture that enables sound persistently.
+    // This behavior mirrors your request: once the user clicks any button at least once,
+    // we'll remember it in localStorage and from then on attempt to play with sound automatically.
+    (function attachAnyButtonOptIn(){
+      // only run once; once we detect a button click we set opt-in and remove listener.
+      function onAnyButtonClick(e) {
+        const btn = e.target.closest && e.target.closest('button');
+        if (!btn) return;
+        // If we've already persisted opt-in, no action
+        try {
+          const already = localStorage.getItem('roast_sounds_opt_in') === '1';
+          if (already) {
+            // still update UI in case
+            soundsEnabled = true;
+            reflectSoundUI();
+            document.removeEventListener('click', onAnyButtonClick, true);
+            return;
+          }
+        } catch (err) {}
+        // persist the opt-in
+        soundsEnabled = true;
+        try {
+          localStorage.setItem('roast_sounds_opt_in','1');
+        } catch (err) { console.warn('localStorage set failed', err); }
+        // prepare player now
+        ensurePlayer().catch(()=>{});
+        reflectSoundUI();
+        // remove listener after first use
+        document.removeEventListener('click', onAnyButtonClick, true);
+      }
+      // capture phase so we get the gesture before other handlers
+      document.addEventListener('click', onAnyButtonClick, true);
+    })();
+
+    /*******************************
+     * App quiz logic (boy/girl flows) (unchanged behavior)
+     *******************************/
+    const opening = document.getElementById('opening');
+    const boyScreen = document.getElementById('boy-screen');
+    const girlScreen = document.getElementById('girl-screen');
+    const btnBoy = document.getElementById('btn-boy');
+    const btnGirl = document.getElementById('btn-girl');
+
+    function showScreen(el) {
+      document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+      el.classList.add('active');
+    }
+
+    // boy questions
+    const boyQuestions = [
+      { title: "Roast 1", text: "What's your biggest flex?",
+        choices: [{text:"I always win at naps",correct:true},{text:"I invented a sock trick",correct:false},{text:"My plant watched me cook",correct:false}],
+        wrongMsg:"Ouch — questionable flex." },
+      { title: "Roast 2", text: "Pick your signature walk:",
+        choices: [{text:"Confident strut",correct:true},{text:"Careful shuffle",correct:false},{text:"Epic moonwalk (in my head)",correct:false}],
+        wrongMsg:"Moonwalking on carpet? Bold." },
+      { title: "Roast 3", text: "What's your go-to snack?",
+        choices: [{text:"Classic chips",correct:false},{text:"Mysterious leftovers",correct:false},{text:"Perfect toast",correct:true}],
+        wrongMsg:"That snack choice is criminal." }
+    ];
+
+    const boyTitle = document.getElementById('boy-q-title');
+    const boyText = document.getElementById('boy-q-text');
+    const boyChoicesWrap = document.getElementById('boy-choices');
+    const boyNext = document.getElementById('boy-next');
+    const boyMsg = document.getElementById('boy-msg');
+
+    let boyIndex = 0;
+    function renderBoyQuestion() {
+      boyMsg.textContent = '';
+      boyNext.disabled = true;
+      const q = boyQuestions[boyIndex];
+      boyTitle.textContent = q.title;
+      boyText.textContent = q.text;
+      boyChoicesWrap.innerHTML = '';
+      q.choices.forEach(c => {
+        const b = document.createElement('button');
+        b.className = 'small';
+        b.textContent = c.text;
+        b.onclick = async () => {
+          if (c.correct) {
+            boyMsg.textContent = "Nice! Correct. ➜ Click Next.";
+            boyNext.disabled = false;
+          } else {
+            boyMsg.textContent = q.wrongMsg;
+            // play YouTube overlay with the text
+            await triggerYTOverlay();
+          }
+        };
+        boyChoicesWrap.appendChild(b);
+      });
+    }
+
+    boyNext.addEventListener('click', () => {
+      boyIndex++;
+      if (boyIndex < boyQuestions.length) renderBoyQuestion();
+      else boyMsg.textContent = "All done — roasted (gently)!";
+    });
+
+    btnBoy.addEventListener('click', () => {
+      showScreen(boyScreen);
+      boyIndex = 0;
+      renderBoyQuestion();
+    });
+
+    // girl flow
+    const takePicBtn = document.getElementById('take-pic');
+    const girlMsg = document.getElementById('girl-msg');
+    const monkeyArea = document.getElementById('monkey-area');
+
+    btnGirl.addEventListener('click', () => {
+      showScreen(girlScreen);
+      girlMsg.textContent = "Click Take Picture to see a fun clip instead of using the camera.";
+      monkeyArea.innerHTML = '';
+    });
+
+    takePicBtn.addEventListener('click', async () => {
+      await triggerYTOverlay();
+      showSmilingMonkey();
+    });
+
+    function showSmilingMonkey() {
+      monkeyArea.innerHTML = `
+        <svg class="monkey-svg" viewBox="0 0 200 200" width="220" height="220" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <defs><linearGradient id="g1" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#b8703a"/><stop offset="100%" stop-color="#8c4f2a"/></linearGradient></defs>
+          <circle cx="100" cy="100" r="80" fill="url(#g1)"/>
+          <ellipse cx="100" cy="118" rx="52" ry="42" fill="#f6d7b1"/>
+          <circle cx="70" cy="85" r="14" fill="#2b1a11"/>
+          <circle cx="130" cy="85" r="14" fill="#2b1a11"/>
+          <circle cx="70" cy="81" r="6" fill="#fff"/>
+          <circle cx="130" cy="81" r="6" fill="#fff"/>
+          <path d="M75 130 q25 20 50 0" stroke="#2b1a11" stroke-width="6" fill="none" stroke-linecap="round"/>
+        </svg>
+      `;
+    }
+
+    /*******************************
+     * triggerYTOverlay: shows overlay and tries to play with sound
+     *******************************/
+    async function triggerYTOverlay() {
+      // ensure player exists
+      await ensurePlayer();
+      showYTOverlay();
+
+      try {
+        // if user enabled sounds and player is ready, unmute & play
+        const persisted = localStorage.getItem('roast_sounds_opt_in') === '1';
+        if ((soundsEnabled || persisted) && ytPlayer && ytPlayerReady) {
+          // apply mute state from UI
+          if (muted) {
+            try { ytPlayer.mute(); } catch(e){}
+          } else {
+            try { ytPlayer.unMute(); } catch(e){}
+          }
+          // start from 0 and play
+          try { ytPlayer.seekTo(0); } catch(e){}
+          try { const promise = ytPlayer.playVideo && ytPlayer.playVideo(); } catch(e){ console.warn(e); }
+        } else {
+          // show hint that sounds are blocked / not enabled
+          soundHint.style.display = 'block';
+          // attempt to play muted so user at least sees clip
+          if (ytPlayer && ytPlayerReady) {
+            try { ytPlayer.mute(); ytPlayer.seekTo(0); ytPlayer.playVideo(); } catch(e){}
+          }
+        }
+      } catch (err) {
+        console.warn('YT play error:', err);
+        soundHint.style.display = 'block';
+      }
+    }
+
+    // clicking outside overlay (on background) will close it — optional
+    document.getElementById('yt-overlay').addEventListener('click', (e) => {
+      if (e.target === document.getElementById('yt-overlay')) hideYTOverlay();
+    });
+
+    // accessibility: close on Escape
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') hideYTOverlay();
+    });
+
+    /*******************************
+     * Initialize: prefetch the API if user already opted in.
+     *******************************/
+    // We call ensurePlayer above when we detect persisted opt-in.
+    // Note: Browser autoplay rules may still block sound until the user makes a gesture in the active session.
+    // We cannot override browser autoplay policies; this code does a best-effort to remember intent and unmute when possible.
+  </script>
+</body>
+</html>
